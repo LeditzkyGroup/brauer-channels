@@ -36,6 +36,9 @@ def coeffs_JTB_from_fb(f, b, d):
     c  = b0
     return a, bF, c
 
+def zlog2(t):
+    return float(t * np.log2(t)) if t > 0 else 0.0
+
 ### BOUNDS ###
 plotter = BoundsPlotter("Quantum Capacity")
 
@@ -149,10 +152,22 @@ def compute_rains(f, b, d):
         
     return prob.value / np.log(2)
 
+@plotter.register_lower(name=r"Single Letter CI")
+@np.vectorize
+def compute_single_letter_ci(f, b, d):
+    a, b_ch, c = fb_to_choi_eigs(f, b, d)
+
+    r_plus = d * (d + 1) // 2 - 1
+    r_minus = d * (d - 1) // 2
+
+    Ic = (zlog2(a) + r_plus * zlog2(b_ch) + r_minus * zlog2(c)) / d
+    
+    return max(Ic, 0.0)
+
 ### MAKE PLOTS ###
 f_inputs = np.linspace(-1, 1, 100)
 b_inputs = np.linspace(0, 1, 50)
-d=50
+d=1000
 
 plotter.plot_winner_heatmap(f_inputs, b_inputs, d, bound_type='upper', tolerance=1e-3, filename="winner_heatmap.png")
 
