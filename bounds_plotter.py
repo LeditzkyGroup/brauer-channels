@@ -1,8 +1,44 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
+from matplotlib.patches import Patch
 import itertools
 import warnings
+
+
+plt.style.use("ggplot")
+plt.style.use("tableau-colorblind10")
+plt.rcParams.update({
+    "text.usetex": True,
+    "font.family": "palatino",
+
+    "axes.labelsize": 16,
+    "axes.titlesize": 16,
+    "legend.fontsize": 16,
+    "xtick.labelsize": 16,
+    "ytick.labelsize": 16,
+
+    
+    "figure.figsize": (10, 6),
+    "figure.dpi": 150,
+    "savefig.dpi": 300,
+  
+    "axes.facecolor": "white",
+    "figure.facecolor": "white",
+    "axes.edgecolor": "black",
+    "axes.labelcolor": "black",
+    "xtick.color": "black",
+    "ytick.color": "black",
+    "axes.titlecolor": "black",
+    "text.color": "black",
+
+    "axes.grid": False,
+    "grid.color": "black",
+    "grid.linestyle": "--",
+    "grid.linewidth": 0.5,
+})
+
+
 
 class BoundsPlotter:
     def __init__(self, target_name=""):
@@ -100,10 +136,10 @@ class BoundsPlotter:
         plt.colorbar(heatmap, label=f'Best {bound_type.capitalize()} Bound Value')
         
         self._apply_axes_labels()
-        plt.title(f'Best {self._title_prefix}{bound_type.capitalize()} Bound Value ($d = {d}$)')
+        plt.title(f'Best {self._title_prefix}{bound_type.capitalize()} Value ($d = {d}$)')
         plt.tight_layout()
         if filename:
-            plt.savefig(filename, dpi=300, bbox_inches='tight')
+            plt.savefig(filename, bbox_inches='tight')
             print(f"Saved to {filename}")
         plt.show()
 
@@ -122,44 +158,68 @@ class BoundsPlotter:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
             best_z = np.min(all_z, axis=0) if bound_type == 'upper' else np.max(all_z, axis=0)
-            
-        state_grid = np.zeros_like(self.F, dtype=int)
-        func_names = [func.display_name for func in funcs]
+        mapped_grid = np.full_like(self.F, np.nan, dtype=float)
+        winner_masks = []
 
         with np.errstate(invalid='ignore'):
-            for i, z_values in enumerate(all_z):
+            for z_values in all_z:
                 if bound_type == 'upper':
-                    is_winner_or_tied = z_values <= (best_z + tolerance)
+                    winner_masks.append(z_values <= (best_z + tolerance))
                 else:
-                    is_winner_or_tied = z_values >= (best_z - tolerance)
-                    
-                state_grid += is_winner_or_tied * (1 << i) 
+                    winner_masks.append(z_values >= (best_z - tolerance))
 
-        unique_states = np.unique(state_grid[self.valid_mask])
-        mapped_grid = np.full_like(self.F, np.nan, dtype=float)
+        winner_masks = np.array(winner_masks, dtype=bool)
+        winner_count = winner_masks.sum(axis=0)
+
         labels = []
+        colors = []
+        color_values = plt.get_cmap("tab10").colors
+        color_index = 0
 
-        for color_index, state in enumerate(unique_states):
-            if state == 0: continue 
-            match_mask = (state_grid == state) & self.valid_mask
-            mapped_grid[match_mask] = color_index
-            tied_funcs = [func_names[i] for i in range(len(funcs)) if (state & (1 << i))]
-            labels.append(" = ".join(tied_funcs))
+        for i, func in enumerate(funcs):
+            match_mask = self.valid_mask & (winner_count == 1) & winner_masks[i]
+            if np.any(match_mask):
+                mapped_grid[match_mask] = color_index
+                labels.append(func.display_name)
+                colors.append(color_values[len(colors) % len(color_values)])
+                color_index += 1
+
+        tied_mask = self.valid_mask & (winner_count > 1)
+        if np.any(tied_mask):
+            mapped_grid[tied_mask] = color_index
+            labels.append("Tie")
+            colors.append("#b0b0b0")
+
+        if not labels:
+            print(f"No finite {bound_type} winners to plot.")
+            return
 
         plt.figure(figsize=(11, 8))
-        num_unique_states = len(labels)
-        cmap = plt.get_cmap('Set3', num_unique_states)
+        cmap = mcolors.ListedColormap(colors)
 
-        heatmap = plt.pcolormesh(self.F, self.B, mapped_grid, cmap=cmap, shading='auto', 
-                                 vmin=-0.5, vmax=num_unique_states - 0.5)
+        plt.pcolormesh(
+            self.F,
+            self.B,
+            mapped_grid,
+            cmap=cmap,
+            shading='auto',
+            vmin=-0.5,
+            vmax=len(labels) - 0.5,
+        )
 
-        cbar = plt.colorbar(heatmap, ticks=np.arange(num_unique_states))
-        cbar.ax.set_yticklabels(labels)
-        cbar.set_label(f'Winning {bound_type.capitalize()} Bound(s)')
+        handles = [Patch(facecolor=color, edgecolor='none', label=label) for color, label in zip(colors, labels)]
+        legend = plt.legend(
+            handles=handles,
+            title="Winner",
+            loc="center left",
+            bbox_to_anchor=(1.02, 0.5),
+            frameon=True,
+        )
+        legend.get_frame().set_alpha(0.95)
 
         self._apply_axes_labels()
-        plt.title(f'Tightest {self._title_prefix}{bound_type.capitalize()} Bounds ($d = {d}$)')
-        plt.tight_layout()
+        plt.title(f'Best {self._title_prefix}{bound_type.capitalize()} Bound ($d = {d}$)')
+        plt.tight_layout(rect=(0, 0, 0.82, 1))
         if filename:
             plt.savefig(filename, dpi=300, bbox_inches='tight')
             print(f"Saved to {filename}")
@@ -172,23 +232,22 @@ class BoundsPlotter:
                     [('Lower', func, z) for func, z in self.lower_results.items()]
                     
         if not all_funcs:
-            print("No bounds registered for sanity checks.")
+            print("No bounds registered to plot.")
             return
 
         for bound_type, func, Z in all_funcs:
-            plt.figure(figsize=(8, 6))
             heatmap = plt.pcolormesh(self.F, self.B, Z, cmap='viridis', shading='auto')
             plt.colorbar(heatmap, label=f'{bound_type} Bound Value')
             
             self._apply_axes_labels()
-            plt.title(f'Sanity Check: {bound_type} Bound [{func.display_name}] ($d = {d}$)')
+            plt.title(f'{bound_type} Bound [{func.display_name}] ($d = {d}$)')
             plt.tight_layout()
             if filename:
-                plt.savefig(filename, dpi=300, bbox_inches='tight')
+                plt.savefig(filename, bbox_inches='tight')
                 print(f"Saved to {filename}")
             plt.show()
 
-    def _plot_diff_helper(self, z1, z2, name1, name2, d, tol=1e-6, filename=None):
+    def _plot_diff_helper(self, z1, z2, name1, name2, d, tol=1e-8, filename=None):
         difference = z1 - z2
 
         # Treat tiny differences as zero
@@ -229,7 +288,7 @@ class BoundsPlotter:
         plt.title(f"Difference: {name1} vs {name2} ($d = {d}$)")
         plt.tight_layout()
         if filename:
-            plt.savefig(filename, dpi=300, bbox_inches='tight')
+            plt.savefig(filename, bbox_inches='tight')
             print(f"Saved to {filename}")
         plt.show()
 
@@ -291,7 +350,7 @@ class BoundsPlotter:
                 
             plt.tight_layout()
             if filename:
-                plt.savefig(filename, dpi=300, bbox_inches='tight')
+                plt.savefig(filename, bbox_inches='tight')
                 print(f"Saved to {filename}")
             plt.show()
             
