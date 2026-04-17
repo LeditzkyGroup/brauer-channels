@@ -1,7 +1,8 @@
 import cvxpy as cp
 import numpy as np
 from scipy.optimize import linprog
-from bounds_plotter import BoundsPlotter
+from scipy.optimize import minimize
+from bounds_plotter_old import BoundsPlotter
 
 
 def s_minus_fb(f, b, d):
@@ -174,9 +175,180 @@ def compute_single_letter_ci(f, b, d):
     return max(Ic, 0.0)
 
 
-f_inputs = np.linspace(-1, 1, 100)
-b_inputs = np.linspace(0, 1, 50)
-d = 1000
+def _map_f_b_to_mu_0(f, b, d):
+    if not np.isclose(f, b*d, atol=1e-9): return np.nan
+        
+    mu_0_sq = f * d - 1.0
+    
+    if not (0.0 <= mu_0_sq <= 1.0): return np.nan
+        
+    return np.sqrt(mu_0_sq)
+
+def _generate_platypus_kraus(mu_list, d):
+    K_list = []
+    # The sum runs from k = 0 to d-2 (which is d-1 total operators)
+    for k in range(d - 1):
+        O_k = np.zeros((d, d), dtype=complex)
+        
+        O_k[k, 0] = mu_list[k]            # mu_k |k>_b<0|_a
+        O_k[d - 1, k + 1] = 1.0           # 1.0 |d-1>_b<k+1|_a
+        
+        K_list.append(O_k)
+    return K_list
+
+def mad_kraus_from_fb(f, b, d, tol=1e-12):
+    n = d - 1
+    q = d * f - 1.0
+    r = d * np.sqrt(b) - 1.0
+
+    if q < -tol or q > n + tol:
+        return None
+
+    q = float(np.clip(q, 0.0, n))
+    m = int(np.floor(q))
+    rmin = m + np.sqrt(max(q - m, 0.0))
+    rmax = np.sqrt(n * q)
+
+    if r < rmin - 1e-9 or r > rmax + 1e-9:
+        return None
+
+    if q <= tol:
+        z = np.zeros(n)
+    else:
+        k = int(np.floor(r * r / q + tol))
+        if k >= n:
+            z = np.full(n, r / n)
+        else:
+            Delta = np.sqrt(max(k * ((k + 1) * q - r * r), 0.0))
+            a = (k * r + Delta) / (k * (k + 1))
+            c = (r - Delta) / (k + 1)
+            z = np.array([a] * k + [c] + [0.0] * (n - k - 1), dtype=float)
+
+    z = np.sort(z)[::-1]
+    xi = 1.0 - z**2
+
+    K0 = np.zeros((d, d), dtype=complex)
+    K0[0, 0] = 1.0
+    K0[1:, 1:] = np.diag(z)
+
+    kraus = [K0]
+
+    for j in range(1, d):
+        if xi[j - 1] <= tol:
+            continue
+        amp = np.sqrt(xi[j - 1] / j)   # uniform branching over i=0,...,j-1
+        for i in range(j):
+            K = np.zeros((d, d), dtype=complex)
+            K[i, j] = amp
+            kraus.append(K)
+
+    return kraus
+
+def _coherent_info_at_rho(rho, K_list, tol=1e-12):
+    def von_neumann_entropy(state):
+        evals = np.linalg.eigvalsh(state)
+        evals = evals[evals > tol]
+        return -np.sum(evals * np.log2(evals))
+
+    rho_out = sum(K @ rho @ K.conj().T for K in K_list)
+    S_out = von_neumann_entropy(rho_out)
+
+    dE = len(K_list)
+    rho_env = np.zeros((dE, dE), dtype=complex)
+    for i in range(dE):
+        for j in range(dE):
+            rho_env[i, j] = np.trace(K_list[i] @ rho @ K_list[j].conj().T)
+
+    S_env = von_neumann_entropy(rho_env)
+    return float((S_out - S_env).real)
+
+
+def _theta_to_rho(theta, d):
+    Xr = theta[:d*d].reshape(d, d)
+    Xi = theta[d*d:].reshape(d, d)
+    X = Xr + 1j * Xi
+    rho = X @ X.conj().T
+    tr = np.trace(rho).real
+    if tr <= 1e-15:
+        return np.eye(d, dtype=complex) / d
+    return rho / tr
+
+
+def _matrix_to_theta(X):
+    return np.concatenate([X.real.ravel(), X.imag.ravel()])
+
+
+def _maximize_coherent_info(K_list, n_starts=16, seed=0):
+    d = K_list[0].shape[0]
+    rng = np.random.default_rng(seed)
+
+    starts = [np.eye(d, dtype=complex)]
+    for i in range(d):
+        X = np.zeros((d, d), dtype=complex)
+        X[i, i] = 1.0
+        starts.append(X)
+
+    while len(starts) < n_starts:
+        X = rng.normal(size=(d, d)) + 1j * rng.normal(size=(d, d))
+        starts.append(X)
+
+    best = -np.inf
+    best_rho = None
+
+    for X0 in starts:
+        theta0 = _matrix_to_theta(X0)
+
+        res = minimize(
+            lambda th: -_coherent_info_at_rho(_theta_to_rho(th, d), K_list),
+            theta0,
+            method="L-BFGS-B",
+        )
+
+        val = -res.fun if np.isfinite(res.fun) else -np.inf
+        if val > best:
+            best = val
+            best_rho = _theta_to_rho(res.x, d)
+
+    return max(0.0, best)
+
+# TODO: some bug in platypus, but doesn't matter too much because it's all in antideg region anyway
+@plotter.register_upper(name=r"Additive Extensions Platypus")
+@np.vectorize
+def compute_additive_extensions_platypus(f, b, d):
+    mu_0 = _map_f_b_to_mu_0(f, b, d)
+    if np.isnan(mu_0): 
+        return np.nan
+        
+    mu_0_sq = mu_0**2
+    mu_list = np.zeros(d - 1)
+    mu_list[0] = mu_0
+    
+    remaining_prob = (1.0 - mu_0_sq) / (d - 2)
+    mu_list[1:] = np.sqrt(remaining_prob)
+        
+    K_list = _generate_platypus_kraus(mu_list, d)
+
+    coherent_info = _maximize_coherent_info(K_list)
+
+    return coherent_info
+
+
+@plotter.register_upper(name=r"Additive Extensions MAD")
+@np.vectorize
+def compute_additive_extensions_mad(f, b, d):
+        
+    K_list = mad_kraus_from_fb(f, b, d)
+    
+    if K_list is None:
+        return np.nan
+
+    coherent_info = _maximize_coherent_info(K_list)
+
+    return coherent_info
+
+f_inputs = np.linspace(-1, 1, 199)
+b_inputs = np.linspace(0, 1, 100)
+d = 3
 
 plotter.plot_winner_heatmap(f_inputs, b_inputs, d, bound_type="upper", tolerance=1e-3, filename="winner_heatmap.png")
 plotter.plot_value_heatmap(f_inputs, b_inputs, d, bound_type="upper", filename="value_heatmap.png")

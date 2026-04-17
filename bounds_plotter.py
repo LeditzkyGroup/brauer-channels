@@ -3,7 +3,9 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 from matplotlib.patches import Patch
 import itertools
+from matplotlib.path import Path
 import warnings
+from scipy.spatial import ConvexHull
 
 
 plt.style.use("ggplot")
@@ -39,6 +41,24 @@ plt.rcParams.update({
 })
 
 
+@staticmethod
+def brauer_12_boundary_fb(d, num=720):
+    δ = np.linspace(0, 2*np.pi, num, endpoint=True)
+    f = 1.0 - 1.5*np.sin(δ)**2
+    b = (np.sqrt(2*(d+2))*np.cos(δ) + np.sqrt(d-1)*np.sin(δ))**2 / (6.0*d)
+    return f, b
+
+@staticmethod
+def antidegradable_hull_fb(d, num=720):
+    f_e, b_e = BoundsPlotter.brauer_12_boundary_fb(d, num=num)
+    pts = np.stack([f_e, b_e], axis=1)
+    pts = np.vstack([pts, np.array([[ 1.0, 0.0], [-1.0, 0.0]])])
+    hull = ConvexHull(pts)
+    idx = hull.vertices
+    fh = np.append(pts[idx,0], pts[idx[0],0])
+    bh = np.append(pts[idx,1], pts[idx[0],1])
+    return fh, bh
+
 
 class BoundsPlotter:
     def __init__(self, target_name=""):
@@ -61,6 +81,35 @@ class BoundsPlotter:
         self.upper_results = {}
         self.lower_results = {}
 
+    @staticmethod
+    def brauer_12_boundary_fb(d, num=720):
+        δ = np.linspace(0, 2*np.pi, num, endpoint=True)
+        f = 1.0 - 1.5*np.sin(δ)**2
+        b = (np.sqrt(2*(d+2))*np.cos(δ) + np.sqrt(d-1)*np.sin(δ))**2 / (6.0*d)
+        return f, b
+
+    @staticmethod
+    def antidegradable_hull_fb(d, num=720):
+        f_e, b_e = BoundsPlotter.brauer_12_boundary_fb(d, num=num)
+        pts = np.stack([f_e, b_e], axis=1)
+        pts = np.vstack([pts, np.array([[ 1.0, 0.0], [-1.0, 0.0]])])
+        hull = ConvexHull(pts)
+        idx = hull.vertices
+        fh = np.append(pts[idx,0], pts[idx[0],0])
+        bh = np.append(pts[idx,1], pts[idx[0],1])
+        return fh, bh
+
+    def _draw_antidegradable_region(self, d):
+        """Helper to overlay the antidegradable hull onto the current axes."""
+        fh, bh = self.antidegradable_hull_fb(d)
+        # Draw a bright, dashed outline with a subtle hatch for visibility over heatmaps
+        plt.plot(fh, bh, color='white', linestyle='--', linewidth=1.5)
+        plt.fill(fh, bh, facecolor='none', edgecolor='white', hatch='///', alpha=0.4)
+        
+        # Add a dummy line for the legend
+        plt.plot([], [], color='white', linestyle='--', linewidth=1.5, label='Antidegradable Region')
+        plt.legend(loc='best', framealpha=0.8)
+
     def register_upper(self, name=None):
         """Decorator for upper bound functions, accepting an optional LaTeX name."""
         def decorator(func):
@@ -80,7 +129,7 @@ class BoundsPlotter:
         return decorator
 
     def _evaluate_if_needed(self, f_values, b_values, d):
-        """Evaluates functions ONLY in the valid region and caches the results."""
+        """Evaluates functions ONLY in the valid region and outside the antidegradable hull."""
         if (self._cached_params is not None and 
             np.array_equal(self._cached_params['f'], f_values) and 
             np.array_equal(self._cached_params['b'], b_values) and 
@@ -90,12 +139,25 @@ class BoundsPlotter:
         print(f"Computing {self.target_name} bound evaluations...")
         self.F, self.B = np.meshgrid(f_values, b_values)
         
-        # Define the valid region: b <= 0.5*f + 0.5
+        # 1. Initial valid region: b <= 0.5*f + 0.5
         self.valid_mask = self.B <= (0.5 * self.F + 0.5)
+        
+        # 2. Get the antidegradable hull polygon
+        fh, bh = self.antidegradable_hull_fb(d)
+        hull_path = Path(np.column_stack([fh, bh]))
+        
+        # 3. Create a mask for points inside the hull
+        # We flatten the grid to use contains_points, then reshape back
+        grid_points = np.column_stack((self.F.ravel(), self.B.ravel()))
+        inside_hull = hull_path.contains_points(grid_points).reshape(self.F.shape)
+        
+        # 4. Final valid mask: inside original region AND NOT inside the hull
+        self.valid_mask = self.valid_mask & (~inside_hull)
         
         valid_F = self.F[self.valid_mask]
         valid_B = self.B[self.valid_mask]
 
+        # Evaluation logic (same as before)
         self.upper_results = {}
         for func in self.upper_bounds:
             Z = np.full(self.F.shape, np.nan)
@@ -129,12 +191,13 @@ class BoundsPlotter:
         
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            best_z = np.min(all_z, axis=0) if bound_type == 'upper' else np.max(all_z, axis=0)
+            best_z = np.nanmin(all_z, axis=0) if bound_type == 'upper' else np.nanmax(all_z, axis=0)
 
         plt.figure(figsize=(10, 8))
         heatmap = plt.pcolormesh(self.F, self.B, best_z, cmap='viridis', shading='auto')
         plt.colorbar(heatmap, label=f'Best {bound_type.capitalize()} Bound Value')
         
+        self._draw_antidegradable_region(d)
         self._apply_axes_labels()
         plt.title(f'Best {self._title_prefix}{bound_type.capitalize()} Value ($d = {d}$)')
         plt.tight_layout()
@@ -157,7 +220,7 @@ class BoundsPlotter:
         
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            best_z = np.min(all_z, axis=0) if bound_type == 'upper' else np.max(all_z, axis=0)
+            best_z = np.nanmin(all_z, axis=0) if bound_type == 'upper' else np.nanmax(all_z, axis=0)
         mapped_grid = np.full_like(self.F, np.nan, dtype=float)
         winner_masks = []
 
@@ -319,9 +382,9 @@ class BoundsPlotter:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=RuntimeWarning)
                 # Keep these as np.min and np.max to propagate NaNs at specific points
-                best_upper = np.min(list(self.upper_results.values()), axis=0)
+                best_upper = np.nanmin(list(self.upper_results.values()), axis=0)
                 # FIX 1: This should be np.max, not np.min! (Lower bounds want the highest value)
-                best_lower = np.max(list(self.lower_results.values()), axis=0)
+                best_lower = np.nanmax(list(self.lower_results.values()), axis=0)
                 
             difference = best_upper - best_lower
 
