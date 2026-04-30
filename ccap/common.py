@@ -51,8 +51,8 @@ def holevo_information_fb(f, b, d):
 
 
 def default_grid():
-    f_inputs = np.linspace(-1, 1, 501)
-    b_inputs = np.linspace(0, 1, 251)
+    f_inputs = np.linspace(-1, 1, 1001)
+    b_inputs = np.linspace(0, 1, 651)
     d = 3
     return f_inputs, b_inputs, d
 

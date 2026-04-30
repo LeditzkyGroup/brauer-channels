@@ -37,8 +37,8 @@ def zlog2(t):
 
 
 def default_grid():
-    f_inputs = np.linspace(-1, 1, 700)
-    b_inputs = np.linspace(0, 1, 500)
+    f_inputs = np.linspace(-1, 1, 2000)
+    b_inputs = np.linspace(0, 1, 1000)
     d = 3
     return f_inputs, b_inputs, d
 
