@@ -1,6 +1,9 @@
+from functools import lru_cache
+
 import numpy as np
 
-from bounds_plotter import BoundsPlotter
+from adg import antidegradable_hull_polygon
+from capacity_bounds_plotter import BoundsPlotter, polygon_region_mask
 
 
 def fb_to_choi_eigs(f, b, d):
@@ -40,19 +43,36 @@ def default_grid():
     return f_inputs, b_inputs, d
 
 
+@lru_cache(maxsize=None)
+def antidegradable_region_vertices(d):
+    polygon, _ = antidegradable_hull_polygon(d)
+    return polygon
+
+
+def antidegradable_region_mask(f_grid, b_grid, d):
+    return polygon_region_mask(f_grid, b_grid, antidegradable_region_vertices(d))
+
+
 def run_single_bound(register, filename):
-    plotter = BoundsPlotter("Quantum Capacity")
+    plotter = BoundsPlotter(
+        "Quantum Capacity",
+        excluded_region_mask=antidegradable_region_mask,
+    )
     register(plotter)
     f_inputs, b_inputs, d = default_grid()
     plotter.plot_all_bounds(f_inputs, b_inputs, d, filename=filename)
 
 
 def run_all_bounds(registers):
-    plotter = BoundsPlotter("Quantum Capacity")
+    plotter = BoundsPlotter(
+        "Quantum Capacity",
+        excluded_region_mask=antidegradable_region_mask,
+    )
     for register in registers:
         register(plotter)
 
     f_inputs, b_inputs, d = default_grid()
+    antidegradable_region = antidegradable_region_vertices(d)
 
     plotter.plot_winner_heatmap(
         f_inputs,
@@ -60,20 +80,42 @@ def run_all_bounds(registers):
         d,
         bound_type="upper",
         tolerance=1e-3,
-        filename="winner_heatmap.png",
+        filename=f"qcap_upper_winners_d{d}.png",
+        overlay_polygon=antidegradable_region,
+        overlay_facecolor="white",
+        overlay_edgecolor="black",
+        legend_label_map={
+            "Max-Rains Information": "Max-Rains",
+            "Rains Information": "Rains",
+        },
+        legend_color_map={
+            "Max-Rains Information": "#0072B2",
+            "Rains Information": "#E69F00",
+            "Tie": "#B3B3B3",
+        },
+        legend_title=None,
+        legend_loc="upper left",
+        legend_bbox_to_anchor=None,
+        title="",
+        xlabel=r"$f$",
+        ylabel=r"$b$",
     )
     plotter.plot_value_heatmap(
         f_inputs,
         b_inputs,
         d,
         bound_type="upper",
-        filename="value_heatmap.png",
+        filename=f"qcap_upper_values_d{d}.png",
+        overlay_polygon=antidegradable_region,
+        overlay_facecolor="white",
+        overlay_edgecolor="black",
+        overlay_label="ADG region",
     )
     plotter.plot_difference_heatmap(
         f_inputs,
         b_inputs,
         d,
-        filename="difference_heatmap.png",
+        filename=f"qcap_upper_lower_gap_d{d}.png",
     )
     plotter.plot_all_bounds(f_inputs, b_inputs, d)
     plotter.plot_pairwise_differences(f_inputs, b_inputs, d)

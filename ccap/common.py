@@ -1,6 +1,6 @@
 import numpy as np
 
-from bounds_plotter import BoundsPlotter
+from capacity_bounds_plotter import BoundsPlotter
 
 
 def fb_to_choi_eigs(f, b, d):
@@ -57,6 +57,20 @@ def default_grid():
     return f_inputs, b_inputs, d
 
 
+def entanglement_breaking_region_mask(f_grid, b_grid, d):
+    return (f_grid >= 0.0) & (b_grid <= 1.0 / float(d))
+
+
+def entanglement_breaking_region_vertices(d):
+    eb_height = 1.0 / float(d)
+    return np.array([
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, eb_height],
+        [0.0, eb_height],
+    ])
+
+
 def run_single_bound(register, filename):
     plotter = BoundsPlotter("Classical Capacity")
     register(plotter)
@@ -65,11 +79,15 @@ def run_single_bound(register, filename):
 
 
 def run_all_bounds(registers):
-    plotter = BoundsPlotter("Classical Capacity")
+    plotter = BoundsPlotter(
+        "Classical Capacity",
+        excluded_region_mask=entanglement_breaking_region_mask,
+    )
     for register in registers:
         register(plotter)
 
     f_inputs, b_inputs, d = default_grid()
+    eb_region = entanglement_breaking_region_vertices(d)
 
     plotter.plot_winner_heatmap(
         f_inputs,
@@ -77,7 +95,27 @@ def run_all_bounds(registers):
         d,
         bound_type="upper",
         tolerance=1e-3,
-        filename="winner_heatmap.png",
+        filename=f"ccap_upper_winners_d{d}.png",
+        overlay_polygon=eb_region,
+        overlay_facecolor="white",
+        overlay_edgecolor="black",
+        legend_label_map={
+            "Fukuda-Gour": "FG",
+            "Approx. EB": "EB",
+            "Approx. Cov.": "Cov.",
+        },
+        legend_color_map={
+            "Fukuda-Gour": "#0072B2",
+            "Approx. EB": "#E69F00",
+            "Approx. Cov.": "#7F3C8D",
+            "Tie": "#B3B3B3",
+        },
+        legend_title=None,
+        legend_loc="upper left",
+        legend_bbox_to_anchor=None,
+        title="",
+        xlabel=r"$f$",
+        ylabel=r"$b$",
     )
     plotter.plot_value_heatmap(
         f_inputs,
@@ -85,6 +123,10 @@ def run_all_bounds(registers):
         d,
         bound_type="upper",
         filename="value_heatmap.png",
+        overlay_polygon=eb_region,
+        overlay_facecolor="white",
+        overlay_edgecolor="black",
+        overlay_label="EB region",
     )
     plotter.plot_all_bounds(f_inputs, b_inputs, d)
     plotter.plot_pairwise_differences(f_inputs, b_inputs, d)
