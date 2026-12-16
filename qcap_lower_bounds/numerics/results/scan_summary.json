@@ -1,0 +1,48 @@
+{
+  "coordinate_convention": "p=(12b-f-1)/10, q=(4f-3b-1)/10, t=(4-3*b-f)/10",
+  "triangle_vertices": [
+    [
+      -1,
+      0
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "n_max": 15,
+  "one_copy_random_starts_per_rank": 2,
+  "weighted_repetition_refined_every_grid_point": true,
+  "points": 5159,
+  "boundary_rays": 163,
+  "seconds": 1046.2768850326538,
+  "max_unrestricted_one_copy_improvement": 5.995204332975845e-15,
+  "superadditivity_tolerance_bits_per_use": 1e-09,
+  "status": "Numerical search, not a certified global one-copy upper bound",
+  "families": [
+    "zero / pure",
+    "maximally mixed",
+    "rank-two real",
+    "rank-two complex: circular + real",
+    "rank-two complex: conjugate pair",
+    "other mixed"
+  ],
+  "max_gain_rep": {
+    "x0": -0.6009265922696477,
+    "nu": 0.2913012543411657,
+    "f": 0.5336480755637236,
+    "b": 0.7086987456588343,
+    "gain_rep": 0.0012653376020409872
+  },
+  "max_gain_rho14": {
+    "x0": 0.25,
+    "nu": 0.25872643202986756,
+    "f": 0.8059551759775994,
+    "b": 0.7412735679701324,
+    "gain_rho14": 2.6317141972955126e-05
+  }
+}

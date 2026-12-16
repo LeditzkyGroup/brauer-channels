@@ -1,0 +1,16 @@
+{
+  "phase_points": 8987,
+  "additional_points": 3894,
+  "seconds": 60.37358784675598,
+  "families": [
+    "zero / pure",
+    "maximally mixed",
+    "rank-two real",
+    "rank-two complex: circular + real",
+    "rank-two complex: conjugate pair",
+    "other mixed"
+  ],
+  "plot_zero_tolerance": 1e-09,
+  "maximum_unclassified_improvement": 0.0,
+  "status": "Numerical maximizers. No proof of global optimality."
+}

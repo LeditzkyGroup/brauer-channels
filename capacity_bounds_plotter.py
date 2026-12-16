@@ -15,8 +15,8 @@ from matplotlib.path import Path
 
 plot_figure_size = (7.8, 5.4)
 plot_style = {
-    "text.usetex": True,
-    "font.family": "palatino",
+    "font.family": "DejaVu Serif",
+    "mathtext.fontset": "dejavuserif",
     "axes.labelsize": 16,
     "axes.titlesize": 16,
     "legend.fontsize": 16,
@@ -332,6 +332,7 @@ class BoundsPlotter:
         legend_loc="center left",
         legend_bbox_to_anchor=(1.02, 0.5),
         legend_framealpha=0.95,
+        show_tie_in_legend=True,
         title=None,
         xlabel=None,
         ylabel=None,
@@ -375,6 +376,7 @@ class BoundsPlotter:
         colors = []
         color_values = plt.get_cmap("tab10").colors
         color_index = 0
+        tie_index = None
         legend_label_map = legend_label_map or {}
         legend_color_map = legend_color_map or {}
 
@@ -393,6 +395,7 @@ class BoundsPlotter:
 
         tied_mask = self.valid_mask & (winner_count > 1)
         if np.any(tied_mask):
+            tie_index = color_index
             mapped_grid[tied_mask] = color_index
             labels.append(legend_label_map.get("Tie", "Tie"))
             colors.append(legend_color_map.get("Tie", "#b0b0b0"))
@@ -414,7 +417,11 @@ class BoundsPlotter:
             vmax=len(labels) - 0.5,
         )
 
-        handles = [Patch(facecolor=color, edgecolor='none', label=label) for color, label in zip(colors, labels)]
+        handles = [
+            Patch(facecolor=color, edgecolor='none', label=label)
+            for index, (color, label) in enumerate(zip(colors, labels))
+            if show_tie_in_legend or index != tie_index
+        ]
         handles.extend(
             self._draw_overlay_polygon(
                 overlay_polygon,
@@ -569,6 +576,19 @@ class BoundsPlotter:
         b_values,
         d,
         filename=None,
+        overlay_polygon=None,
+        overlay_facecolor="none",
+        overlay_alpha=1.0,
+        overlay_edgecolor="black",
+        overlay_label=None,
+        colorbar_label=r'Difference (Upper $-$ Lower)',
+        colorbar_labelpad=None,
+        title=None,
+        xlabel=None,
+        ylabel=None,
+        nonnegative_tolerance=1e-10,
+        output_size_px=None,
+        save_dpi=300,
         chunk_size=None,
         progress_callback=None,
     ):
@@ -590,34 +610,71 @@ class BoundsPlotter:
             best_lower = np.nanmax(list(self.lower_results.values()), axis=0)
             
         difference = best_upper - best_lower
+        nearly_zero_negative = (difference < 0.0) & (difference >= -nonnegative_tolerance)
+        difference[nearly_zero_negative] = 0.0
 
-        plt.figure(figsize=plot_figure_size)
+        if output_size_px is None:
+            figure_size = plot_figure_size
+        else:
+            width_px, height_px = output_size_px
+            figure_size = (width_px / float(save_dpi), height_px / float(save_dpi))
+        plt.figure(figsize=figure_size, dpi=save_dpi)
         
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
             diff_min, diff_max = np.nanmin(difference), np.nanmax(difference)
         
         if diff_min >= 0:
-            heatmap = plt.pcolormesh(self.F, self.B, difference, cmap='viridis', shading='auto')
+            heatmap = plt.pcolormesh(
+                self.F,
+                self.B,
+                difference,
+                cmap='viridis',
+                shading='auto',
+                vmin=0.0,
+                vmax=diff_max,
+            )
         else:
             vmin = diff_min if diff_min < 0 else -1e-5
             vmax = diff_max if diff_max > 0 else 1e-5
             norm = mcolors.TwoSlopeNorm(vmin=vmin, vcenter=0., vmax=vmax)
             heatmap = plt.pcolormesh(self.F, self.B, difference, cmap='RdBu', shading='auto', norm=norm)
 
-        plt.colorbar(heatmap, label=r'Difference (Upper $-$ Lower)')
-        self._apply_axes_labels()
-        
-        if diff_min >= 0:
-            plt.title(f'{self._title_prefix}Gap Between Bounds ($d = {d}$)\n(All bounds strictly feasible)')
+        colorbar = plt.colorbar(heatmap)
+        if colorbar_labelpad is None:
+            colorbar.set_label(colorbar_label)
         else:
-            plt.title(f'{self._title_prefix}Gap Between Bounds ($d = {d}$)\nPositive = Feasible, Negative = Infeasible')
+            colorbar.set_label(colorbar_label, labelpad=colorbar_labelpad)
+        self._draw_overlay_polygon(
+            overlay_polygon,
+            facecolor=overlay_facecolor,
+            alpha=overlay_alpha,
+            edgecolor=overlay_edgecolor,
+            label=overlay_label,
+        )
+        if xlabel is None and ylabel is None:
+            self._apply_axes_labels()
+        else:
+            plt.xlabel(xlabel if xlabel is not None else r'$f = \mathrm{tr}(\rho F)$')
+            plt.ylabel(ylabel if ylabel is not None else r'$b = \mathrm{tr}(\rho B)$')
+
+        if title is None:
+            if diff_min >= 0:
+                plt.title(f'{self._title_prefix}Gap Between Bounds ($d = {d}$)\n(All bounds strictly feasible)')
+            else:
+                plt.title(f'{self._title_prefix}Gap Between Bounds ($d = {d}$)\nPositive = Feasible, Negative = Infeasible')
+        elif title:
+            plt.title(title)
             
         plt.tight_layout()
         if filename:
-            plt.savefig(filename, bbox_inches='tight')
+            save_kwargs = {"dpi": save_dpi}
+            if output_size_px is None:
+                save_kwargs["bbox_inches"] = "tight"
+            plt.savefig(filename, **save_kwargs)
             print(f"Saved to {filename}")
         plt.show()
+        return difference
             
     def get_bound_values(self, name, f_values, b_values, d, chunk_size=None):
         self._evaluate_if_needed(f_values, b_values, d, chunk_size=chunk_size)
